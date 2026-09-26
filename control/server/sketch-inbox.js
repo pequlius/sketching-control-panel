@@ -80,8 +80,9 @@ function latestSketch(caseId) {
 /**
  * @param {object}   opts
  * @param {function} opts.getTarget  () => { mode, caseId } from the current config
+ * @param {function} [opts.onSketch] (caseId, { original, path }) => called after each copy
  */
-function startSketchInbox({ getTarget }) {
+function startSketchInbox({ getTarget, onSketch = () => {} }) {
   const status = { folder: null, folderExists: false, lastSkipped: null, lastError: null };
 
   let folder  = null;
@@ -119,6 +120,7 @@ function startSketchInbox({ getTarget }) {
     fs.copyFileSync(src, dest);  // copy, never move: the camera app's folder stays intact
     status.lastSkipped = null;
     log({ event: "sketch", original: src, path: dest, case: caseId });
+    onSketch(caseId, { original: src, path: path.relative(path.join(CASES_DIR, ".."), dest).split(path.sep).join("/") });
     console.log(`Sketch inbox: "${name}" -> ${path.relative(path.join(CASES_DIR, ".."), dest)}`);
   }
 

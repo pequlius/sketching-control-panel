@@ -6,7 +6,8 @@
     "start": "concurrently \"node server/server.js\" \"npm run dev --prefix gui\"",
     "new-case": "node scripts/new-case.js",
     "reset": "node scripts/reset.js",
-    "midi-learn": "node scripts/midi-learn.js"
+    "midi-learn": "node scripts/midi-learn.js",
+    "export": "node scripts/export-session.js"
   },
   "devDependencies": {
     "concurrently": "^9.2.1"

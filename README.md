@@ -126,6 +126,52 @@ Changes are picked up within a second, no restart needed. The server runs normal
 
 ---
 
+## Session logging (research)
+
+Every case session is logged for later analysis, without changing what participants see or how the agent behaves. The control server is the single logger: Claude Code hooks send it events, and it joins each event with its own state at that moment (panel values, raw fader positions, active case, sketches).
+
+> **Pseudonymisation.** Case names are used as participant or group identifiers — use pseudonyms such as `G1`, `G2`, never real names. Session data contains participants' prompt texts and photos of their sketches; handle `cases/` accordingly.
+
+### What is logged
+
+Everything for a case ends up in `cases/<case>/session.jsonl`, one JSON line per event. Every line has `ts`, `event`, `session_id`, `turn`, `mode` and `case`, plus:
+
+| Event | Fields |
+|---|---|
+| `session_start` / `session_end` | `source` / `reason` from Claude Code |
+| `prompt` | full prompt text; `panel` (the four values and latest raw fader values 0–127); `sketches_announced` to the agent in this prompt. Starts a new turn. |
+| `tool` | tool name, `file`, a short `summary`; for Write/Edit only the size of the change (content lives in the snapshots); `sketch_read: true` when a sketch is read |
+| `turn_end` | path of the transcript copy and the snapshot commit id |
+| `notification` | a background-task notification that Claude Code submitted through the prompt hook; not a participant prompt, so it stays in the current turn |
+| `subagent_end` | `agent_type` |
+| `panel` | a parameter change from a fader or the GUI, or MIDI (dis)connect |
+| `sketch` | a photo captured by the sketch inbox |
+| `decision` | a new MDR in `decisions.md` (id, title, type, derivation) |
+
+At every turn end (Claude Code's `Stop` hook) the server also:
+
+- copies the Claude Code transcript to `cases/<case>/transcripts/<session_id>.jsonl` (overwritten each turn, so nothing depends on `SessionEnd`);
+- commits the case folder to a separate snapshot repository in `cases/<case>/.snapshots` (commit message `turn <n>`), so every turn's files can be restored: `git --git-dir=cases/<case>/.snapshots --work-tree=<dir> checkout <commit> -- .`
+
+In **Admin mode** or with no active case nothing is logged. `control/logs/panel.jsonl` still gets every raw fader message.
+
+### How it stays invisible
+
+The hooks in `.claude/settings.json` run `control/scripts/log-event.js` as **async** command hooks: they never delay a turn, write nothing to stdout or stderr (on `UserPromptSubmit` stdout would become agent context), give up after 400 ms and always exit 0. If the server is not running they fail silently. (HTTP hooks were not used because Claude Code shows a "hook error" notice when their server is unreachable.) `inject-context.js` remains the only hook whose output reaches the agent; it additionally records which sketches it announced in `cases/<case>/.announcements.jsonl`.
+
+### Export
+
+```bash
+cd control && npm run export -- <case>
+```
+
+Writes to `cases/<case>/export/`:
+
+- `timeline.csv` — one row per event: turn, time, event type, prompt text, the four parameter values, sketches announced, sketches read, files changed, decisions, snapshot commit, detail.
+- `timeline.html` — a self-contained page with one block per turn: prompt, panel values, sketch thumbnails marked *announced* / *read*, panel changes, files changed and decisions.
+
+---
+
 ## Decision tracking
 
 Each case session has a `decisions.md` file that records design decisions in MDR (Micro Decision Record) format. The case agent populates this file automatically after each completed task (per the `[DECISION TRACKING]` instruction injected into the prompt) — no manual triggering needed.
@@ -207,6 +253,10 @@ sketching-control-panel/
 │   └── case-01/
 │       ├── CLAUDE.md                    # Behaviour contract for this case
 │       ├── sketches/                    # Photographed sketches from the sketch inbox
+│       ├── session.jsonl                # Research session log (all events for the case)
+│       ├── transcripts/                 # Claude Code transcript copies, one per session
+│       ├── .snapshots/                  # Per-turn snapshot repository (separate git dir)
+│       ├── export/                      # timeline.csv / timeline.html (npm run export)
 │       └── decisions.md                 # Auto-generated decision log (MDR format)
 │
 ├── control/                             # The control system
@@ -222,6 +272,7 @@ sketching-control-panel/
 │   ├── logs/panel.jsonl                 # Fader gestures and sketches log (gitignored)
 │   ├── server/
 │   │   ├── server.js                    # Express API (port 3333)
+│   │   ├── session-log.js               # Research log: hook events + panel + sketches + decisions
 │   │   ├── sketch-inbox.js              # Watches the camera folder, copies photos into the case
 │   │   └── midi-panel.js                # EF44 MIDI input: faders → parameters
 │   └── scripts/
@@ -229,11 +280,13 @@ sketching-control-panel/
 │       ├── build-prompt.js              # Compiles agent-prompt.txt (server + hook fallback)
 │       ├── inject-context.js            # UserPromptSubmit hook: injects mode-aware context
 │       ├── guard-write.js               # PreToolUse hook: blocks edits outside the case in Case mode
+│       ├── log-event.js                 # Silent async hook: forwards events to POST /events
+│       ├── export-session.js            # npm run export -- <case>
 │       ├── midi-learn.js                # Prints incoming MIDI messages (npm run midi-learn)
 │       └── reset.js                     # Resets config to defaults
 │
 ├── .claude/                             # Loaded once, from the project root
-│   ├── settings.local.json             # Hooks: context injection, write guard, decision tracker
+│   ├── settings.json                    # Hooks: context injection, write guard, session logging
 │   ├── agents/                          # Sub-agent definitions
 │   └── skills/                          # design-decision-tracker skill
 │
@@ -249,6 +302,7 @@ The server exposes endpoints on `http://localhost:3333` used by the GUI:
 |--------|------|-------------|
 | `GET` | `/config` | Returns the full config JSON |
 | `PUT` | `/config` | Saves a new config and regenerates `agent-prompt.txt` |
+| `POST` | `/events` | Claude Code hook events for the session log (always 204) |
 | `GET` | `/midi` | MIDI panel status: `connected`, `port` |
 | `GET` | `/sketches` | Sketch inbox status: watched folder, latest sketch, last ignored photo |
 | `GET` | `/sketches/latest` | The latest sketch image in the active case |

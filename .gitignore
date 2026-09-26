@@ -12,3 +12,6 @@ dist/
 **/config/midi-map.json
 control/logs/
 **/config/sketch-inbox.json
+
+# Session logging: per-case snapshot repositories
+**/.snapshots/

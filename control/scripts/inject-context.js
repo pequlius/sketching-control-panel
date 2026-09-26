@@ -58,11 +58,34 @@ if (mode === "admin") {
     `request requires changing them, stop and tell the user to switch to ` +
     `Admin mode in the control panel.`;
 
-  emit("[KONTROLLPANEL]\n" + prompt + restriction + newSketches(currentCase));
+  const sketches = newSketches(currentCase);
+  recordAnnouncement(currentCase, sketches.files);
+  emit("[KONTROLLPANEL]\n" + prompt + restriction + sketches.text);
+}
+
+// For session logging: note which sketches this prompt announced (possibly
+// none) in cases/<case>/.announcements.jsonl. The logging hook runs in
+// parallel with this one, so the server reads this record instead of guessing.
+// Never affects the context emitted above.
+function recordAnnouncement(caseId, files) {
+  try {
+    let sessionId = null;
+    if (!process.stdin.isTTY) {
+      try { sessionId = JSON.parse(fs.readFileSync(0, "utf8")).session_id ?? null; } catch { /* no input */ }
+    }
+    const caseDir = path.join(ROOT, "cases", caseId);
+    if (!fs.existsSync(caseDir)) return;
+    fs.appendFileSync(
+      path.join(caseDir, ".announcements.jsonl"),
+      JSON.stringify({ ts: new Date().toISOString(), session_id: sessionId, files }) + "\n",
+      "utf8"
+    );
+  } catch { /* logging must never break the prompt */ }
 }
 
 // Lists sketches added to the case since the previous prompt and marks them
 // as announced in cases/<case>/sketches/.announced.json.
+// Returns the context text and the announced file paths.
 function newSketches(caseId) {
   const dir   = path.join(ROOT, "cases", caseId, "sketches");
   const state = path.join(dir, ".announced.json");
@@ -70,18 +93,18 @@ function newSketches(caseId) {
   try {
     files = fs.readdirSync(dir).filter(n => /\.(jpe?g|png)$/i.test(n)).sort();
   } catch {
-    return "";
+    return { text: "", files: [] };
   }
   let announced = [];
   try { announced = JSON.parse(fs.readFileSync(state, "utf8")).announced || []; } catch { /* first time */ }
 
   const fresh = files.filter(n => !announced.includes(n));
-  if (fresh.length === 0) return "";
+  if (fresh.length === 0) return { text: "", files: [] };
   try {
     fs.writeFileSync(state, JSON.stringify({ announced: [...announced, ...fresh] }, null, 2), "utf8");
   } catch { /* still announce; worst case they are announced again */ }
 
-  return (
+  const text = (
     `\n\n[NEW SKETCHES]\n` +
     `The user has added ${fresh.length} physical sketch${fresh.length > 1 ? "es" : ""} ` +
     `(photographed on paper) to this case since the previous prompt:\n` +
@@ -89,4 +112,5 @@ function newSketches(caseId) {
     `\nBefore acting on this prompt, open each file with the Read tool and look at it. ` +
     `The sketches are part of the user's input for this prompt.`
   );
+  return { text, files: fresh.map(n => path.join(dir, n)) };
 }

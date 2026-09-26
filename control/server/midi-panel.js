@@ -52,12 +52,13 @@ function log(entry) {
  * @param {object}   opts
  * @param {function} opts.getParam  (key) => current integer value in the config
  * @param {function} opts.setParam  (key, value) => writes the config via writeConfig()
+ * @param {function} [opts.onEvent] (entry) => called for value changes and (dis)connects
  */
-function startMidiPanel({ getParam, setParam }) {
+function startMidiPanel({ getParam, setParam, onEvent = () => {} }) {
   const status = { connected: false, port: null, error: null };
   if (!easymidi) {
     status.error = "easymidi not available";
-    return { getStatus: () => ({ ...status }) };
+    return { getStatus: () => ({ ...status }), getRaw: () => ({}) };
   }
 
   const map     = loadMap();
@@ -93,6 +94,7 @@ function startMidiPanel({ getParam, setParam }) {
     }
 
     log({ fader: f.index, param: f.param, raw: f.raw, value: f.zone, written });
+    if (written) onEvent({ source: "fader", fader: f.index, param: f.param, raw: f.raw, value: f.zone });
   }
 
   function connect(portName) {
@@ -110,6 +112,7 @@ function startMidiPanel({ getParam, setParam }) {
     Object.assign(status, { connected: true, port: portName, error: null });
     console.log(`MIDI: connected to "${portName}"`);
     log({ event: "connected", port: portName });
+    onEvent({ source: "midi", event: "connected", port: portName });
   }
 
   function disconnect() {
@@ -117,6 +120,7 @@ function startMidiPanel({ getParam, setParam }) {
     input = null;
     console.log(`MIDI: "${status.port}" disconnected`);
     log({ event: "disconnected", port: status.port });
+    onEvent({ source: "midi", event: "disconnected", port: status.port });
     Object.assign(status, { connected: false, port: null });
   }
 
@@ -137,7 +141,14 @@ function startMidiPanel({ getParam, setParam }) {
   poll();
   setInterval(poll, POLL_MS).unref();
 
-  return { getStatus: () => ({ ...status }) };
+  // Latest raw 0–127 value per parameter (null until that fader has moved)
+  function getRaw() {
+    const raw = {};
+    for (const f of faders.values()) raw[f.param] = f.raw;
+    return raw;
+  }
+
+  return { getStatus: () => ({ ...status }), getRaw };
 }
 
 module.exports = { startMidiPanel, quantize, loadMap };

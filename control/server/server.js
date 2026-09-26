@@ -6,6 +6,7 @@ const os = require("os");
 const { createNewCase } = require("../scripts/new-case");
 const { startMidiPanel } = require("./midi-panel");
 const { startSketchInbox } = require("./sketch-inbox");
+const { startSessionLog } = require("./session-log");
 
 const app = express();
 const PORT = 3333;
@@ -20,7 +21,8 @@ if (!fs.existsSync(CONFIG_PATH)) {
 }
 
 app.use(cors({ origin: /^http:\/\/localhost(:\d+)?$/ }));
-app.use(express.json());
+// Hook events (POST /events) carry whole tool inputs, e.g. a Write's file content
+app.use(express.json({ limit: "20mb" }));
 
 // --- helpers ---
 
@@ -43,16 +45,30 @@ function setParam(key, value) {
   writeConfig(config);
 }
 
+function getTarget() {
+  const config = readConfig();
+  return { mode: config.mode, caseId: config.current_case };
+}
+
+// Research log: hook events + panel + sketches + decisions -> cases/<case>/session.jsonl
+const sessionLog = startSessionLog({
+  getTarget,
+  getPanel: () => ({ params: readConfig().global, raw: midi.getRaw() }),
+  parseMDRs: raw => parseMDRs(raw),
+});
+
+// Logging must never interfere with the panel or the camera flow
+const quietly = fn => (...args) => { try { fn(...args); } catch (err) { console.warn("Session log:", err.message); } };
+
 const midi = startMidiPanel({
   getParam: key => readConfig().global?.[key],
   setParam,
+  onEvent: quietly(entry => sessionLog.logPanel(entry)),
 });
 
 const sketches = startSketchInbox({
-  getTarget: () => {
-    const config = readConfig();
-    return { mode: config.mode, caseId: config.current_case };
-  },
+  getTarget,
+  onSketch: quietly((caseId, entry) => sessionLog.logSketch(caseId, entry)),
 });
 
 const FIDELITY_TEXT = {
@@ -142,6 +158,11 @@ app.put("/config", (req, res) => {
     incoming.global = global;
     incoming.updated_at = new Date().toISOString();
     writeConfig(incoming);
+    for (const key of PARAM_KEYS) {
+      if (global[key] !== current[key]) {
+        quietly(() => sessionLog.logPanel({ source: "gui", param: key, value: global[key], previous: current[key] ?? null }))();
+      }
+    }
     res.json(incoming);
   } catch (err) {
     res.status(500).json({ error: "Could not write config", detail: err.message });
@@ -351,6 +372,13 @@ app.get("/report/view", (req, res) => {
   } catch (err) {
     res.status(500).send("<p>Kunde inte läsa rapporten.</p>");
   }
+});
+
+// Claude Code hook events for the session log (sent by scripts/log-event.js).
+// Always answers 204 at once; logging happens afterwards and never fails the hook.
+app.post("/events", (req, res) => {
+  res.status(204).end();
+  sessionLog.handleHookEvent(req.body).catch(() => {});
 });
 
 app.get("/midi", (req, res) => {
