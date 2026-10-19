@@ -80,9 +80,9 @@ Record each detected decision as a **Micro Decision Record (MDR)**:
 Keep entries short. The log's power is in the list as a whole, so a long task should
 produce a visibly long list.
 
-**Language:** Write each MDR in the same language as the user's prompt — an English prompt
-gets an English entry, a Swedish prompt a Swedish entry. There is no default language; match
-the user.
+**Language:** Always write MDRs in English, whatever language the user writes in. The only
+exception is the **Prompt** field, which quotes the user's words verbatim in their original
+language (e.g. `"Skissa en enkel startsida"`).
 
 ---
 

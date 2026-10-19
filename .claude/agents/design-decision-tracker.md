@@ -17,4 +17,5 @@ For commit-based analysis, also read:
 To find the active case, read `control/config/agent-config.json` and use the
 `current_case` field (default: "case-01").
 Always append findings to `cases/{current_case}/decisions.md` using the MDR format
-defined in the skill file. Never overwrite existing entries.
+defined in the skill file. Never overwrite existing entries. Write all MDRs in English,
+whatever language the user writes in (only the Prompt field quotes the user verbatim).
