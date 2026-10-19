@@ -15,3 +15,4 @@ control/logs/
 
 # Session logging: per-case snapshot repositories
 **/.snapshots/
+**/config/camera.json

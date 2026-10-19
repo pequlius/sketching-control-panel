@@ -101,28 +101,45 @@ function startSketchInbox({ getTarget, onSketch = () => {} }) {
     console.log(`Sketch inbox: watching "${folder}"`);
   }
 
-  function handle(name) {
-    const src = path.join(folder, name);
+  /** Why a sketch could not go into a case right now, or null if it can. */
+  function blockedReason() {
     const { mode, caseId } = getTarget();
-    const caseDir = caseId && path.join(CASES_DIR, caseId);
+    if (mode !== "case") return "Admin mode";
+    if (!caseId || !fs.existsSync(path.join(CASES_DIR, caseId))) return "no active case";
+    return null;
+  }
 
-    if (mode !== "case" || !caseDir || !fs.existsSync(caseDir)) {
-      const reason = mode !== "case" ? "Admin mode" : "no active case";
-      status.lastSkipped = { file: name, reason, ts: new Date().toISOString() };
-      log({ event: "sketch_ignored", original: src, reason });
+  /**
+   * Copy an image into the active case's sketches/ folder (never moves it).
+   * Shared by the watched folder and the panel's capture button.
+   * @param {string} src     image file
+   * @param {object} [meta]  extra log fields, e.g. { source: "capture-button" }
+   * @returns {{ ok: true, path: string } | { ok: false, reason: string }}
+   */
+  function ingest(src, meta = {}) {
+    const name = path.basename(src);
+    const reason = blockedReason();
+    if (reason) {
+      status.lastSkipped = { file: name, reason, ts: new Date().toISOString(), ...meta };
+      log({ event: "sketch_ignored", original: src, reason, ...meta });
       console.log(`Sketch inbox: ignored "${name}" (${reason})`);
-      return;
+      return { ok: false, reason };
     }
 
-    const destDir = path.join(caseDir, "sketches");
+    const { caseId } = getTarget();
+    const destDir = path.join(CASES_DIR, caseId, "sketches");
     fs.mkdirSync(destDir, { recursive: true });
     const dest = path.join(destDir, sketchName(new Date(), path.extname(name).toLowerCase(), destDir));
     fs.copyFileSync(src, dest);  // copy, never move: the camera app's folder stays intact
     status.lastSkipped = null;
-    log({ event: "sketch", original: src, path: dest, case: caseId });
-    onSketch(caseId, { original: src, path: path.relative(path.join(CASES_DIR, ".."), dest).split(path.sep).join("/") });
-    console.log(`Sketch inbox: "${name}" -> ${path.relative(path.join(CASES_DIR, ".."), dest)}`);
+    const rel = path.relative(path.join(CASES_DIR, ".."), dest).split(path.sep).join("/");
+    log({ event: "sketch", original: src, path: dest, case: caseId, ...meta });
+    onSketch(caseId, { original: src, path: rel, ...meta });
+    console.log(`Sketch inbox: "${name}" -> ${rel}`);
+    return { ok: true, path: rel };
   }
+
+  const handle = name => ingest(path.join(folder, name));
 
   function poll() {
     let settings;
@@ -184,6 +201,8 @@ function startSketchInbox({ getTarget, onSketch = () => {} }) {
       const { caseId } = getTarget();
       return { ...status, latest: latestSketch(caseId) };
     },
+    ingest,
+    blockedReason,
   };
 }
 

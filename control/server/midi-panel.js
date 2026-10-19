@@ -1,25 +1,25 @@
 // Reads the EF44 over USB MIDI and turns fader movements into parameter values.
 // Config writes are delegated to the server (setParam), so the panel uses the
 // same writeConfig() path as the GUI.
+//
+// The native MIDI port lives in a child process (midi-worker.js): closing a
+// port after the device is unplugged can crash the process on Windows, and
+// that must never take the server down with it.
 const fs   = require("fs");
 const path = require("path");
+const { fork } = require("child_process");
 
 const MAP_PATH         = path.join(__dirname, "..", "config", "midi-map.json");
 const MAP_DEFAULT_PATH = path.join(__dirname, "..", "config", "midi-map.default.json");
 const LOG_DIR          = path.join(__dirname, "..", "logs");
 const LOG_PATH         = path.join(LOG_DIR, "panel.jsonl");
 
-const POLL_MS    = 2000;     // how often to look for the device being plugged in / out
+const WORKER_PATH      = path.join(__dirname, "midi-worker.js");
+
+const RESTART_MS = 2000;     // delay before starting a new worker after one exits
 const ZONE       = 128 / 5;  // five equal zones over 0–127
 const HYSTERESIS = 3;        // MIDI steps past a zone border before the value changes
 const TAKEOVER   = 3;        // steps a fader must move to take back a value set elsewhere
-
-let easymidi = null;
-try {
-  easymidi = require("easymidi");
-} catch (err) {
-  console.warn("MIDI disabled: could not load easymidi:", err.message);
-}
 
 function loadMap() {
   if (!fs.existsSync(MAP_PATH)) fs.copyFileSync(MAP_DEFAULT_PATH, MAP_PATH);
@@ -53,13 +53,13 @@ function log(entry) {
  * @param {function} opts.getParam  (key) => current integer value in the config
  * @param {function} opts.setParam  (key, value) => writes the config via writeConfig()
  * @param {function} [opts.onEvent] (entry) => called for value changes and (dis)connects
+ * @param {function} [opts.onAction] (action, { encoder }) => an encoder push bound to an action
+ *                                   in midi-map.json (e.g. "capture") was pressed
  */
-function startMidiPanel({ getParam, setParam, onEvent = () => {} }) {
-  const status = { connected: false, port: null, error: null };
-  if (!easymidi) {
-    status.error = "easymidi not available";
-    return { getStatus: () => ({ ...status }), getRaw: () => ({}) };
-  }
+function startMidiPanel({ getParam, setParam, onEvent = () => {}, onAction = () => {} }) {
+  // messages/lastMessage count all incoming traffic, mapped or not, so /midi
+  // shows whether the device sends anything at all
+  const status = { connected: false, port: null, error: null, messages: 0, lastMessage: null };
 
   const map     = loadMap();
   const channel = map.channel - 1;  // Grid Editor shows 1–16, easymidi uses 0–15
@@ -67,12 +67,26 @@ function startMidiPanel({ getParam, setParam, onEvent = () => {} }) {
     index: i + 1, param: f.param, raw: null, zone: null, anchorRaw: null,
   }]));
 
-  let input = null;
+  // Warn once per channel/number about traffic the map ignores: a Grid profile
+  // on another channel otherwise looks exactly like a dead panel
+  const reported = new Set();
+  function reportUnmapped(kind, msg, num) {
+    const key = `${kind}:${msg.channel}:${num}`;
+    if (reported.has(key)) return;
+    reported.add(key);
+    const why = msg.channel !== channel ? ` (map expects channel ${map.channel})` : "";
+    console.warn(`MIDI: ignoring ${kind} ${num} on channel ${msg.channel + 1}${why}`);
+    log({ event: "unmapped", kind, channel: msg.channel + 1, number: num });
+  }
 
   function onCC(msg) {
-    if (msg.channel !== channel) return;
-    const f = faders.get(msg.controller);
-    if (!f) return;  // encoder turns and other CCs are not bound yet
+    const f = msg.channel === channel ? faders.get(msg.controller) : null;
+    if (!f) {
+      // Encoder turns on the right channel are expected and not bound yet
+      const isEncoderTurn = msg.channel === channel && (map.encoders || []).some(e => e.turn_cc === msg.controller);
+      if (!isEncoderTurn) reportUnmapped("CC", msg, msg.controller);
+      return;
+    }
 
     const prevZone = f.zone;
     f.raw  = msg.value;
@@ -97,49 +111,67 @@ function startMidiPanel({ getParam, setParam, onEvent = () => {} }) {
     if (written) onEvent({ source: "fader", fader: f.index, param: f.param, raw: f.raw, value: f.zone });
   }
 
-  function connect(portName) {
-    try {
-      input = new easymidi.Input(portName);
-    } catch (err) {
-      input = null;
-      if (status.error !== err.message) {
-        console.warn(`MIDI: could not open "${portName}": ${err.message}`);
-      }
-      status.error = err.message;
-      return;
-    }
-    input.on("cc", onCC);
-    Object.assign(status, { connected: true, port: portName, error: null });
-    console.log(`MIDI: connected to "${portName}"`);
-    log({ event: "connected", port: portName });
-    onEvent({ source: "midi", event: "connected", port: portName });
+  // Encoder pushes bound to an action, by note number
+  const actions = new Map((map.encoders || [])
+    .map((e, i) => [e.push_note, { encoder: i + 1, action: e.action }])
+    .filter(([note, a]) => Number.isInteger(note) && typeof a.action === "string" && a.action));
+
+  function onNote(msg) {
+    if (!(msg.velocity > 0)) return;  // presses only, not releases
+    const bound = msg.channel === channel ? actions.get(msg.note) : null;
+    if (!bound) return reportUnmapped("note", msg, msg.note);
+    log({ event: "button", encoder: bound.encoder, note: msg.note, action: bound.action });
+    onAction(bound.action, { encoder: bound.encoder });
   }
 
-  function disconnect() {
-    try { input.close(); } catch { /* device already gone */ }
-    input = null;
-    console.log(`MIDI: "${status.port}" disconnected`);
-    log({ event: "disconnected", port: status.port });
-    onEvent({ source: "midi", event: "disconnected", port: status.port });
+  function setConnected(port) {
+    Object.assign(status, { connected: true, port, error: null });
+    console.log(`MIDI: connected to "${port}"`);
+    log({ event: "connected", port });
+    onEvent({ source: "midi", event: "connected", port });
+  }
+
+  function setDisconnected() {
+    if (!status.connected) return;
+    const port = status.port;
     Object.assign(status, { connected: false, port: null });
+    console.log(`MIDI: "${port}" disconnected`);
+    log({ event: "disconnected", port });
+    onEvent({ source: "midi", event: "disconnected", port });
   }
 
-  function poll() {
-    let ports;
-    try {
-      ports = easymidi.getInputs();
-    } catch (err) {
-      status.error = err.message;
-      return;
-    }
-    const match = ports.find(p => p.includes(map.port));
-    if (status.connected && match !== status.port) disconnect();
-    if (!status.connected && match) connect(match);
-    if (!match) status.error = null;
+  let worker = null;
+  let stopping = false;
+
+  function startWorker() {
+    // silent: the native driver prints noise such as "no MIDI input devices"
+    worker = fork(WORKER_PATH, [map.port], { silent: true });
+    worker.stdout.resume();
+    worker.stderr.resume();
+    worker.on("message", msg => {
+      if (msg.type === "cc" || msg.type === "note") {
+        status.messages++;
+        status.lastMessage = { ...msg, channel: msg.channel + 1, ts: new Date().toISOString() };
+      }
+      if (msg.type === "cc") return onCC(msg);
+      if (msg.type === "note") return onNote(msg);
+      if (msg.type === "status") {
+        if (msg.connected && !status.connected) setConnected(msg.port);
+        if (!msg.connected) setDisconnected();
+        if (msg.error && msg.error !== status.error) console.warn(`MIDI: ${msg.error}`);
+        status.error = msg.error || null;
+      }
+    });
+    worker.on("exit", () => {
+      // Unplugged device, or a crash in the native driver: start over
+      worker = null;
+      setDisconnected();
+      if (!stopping) setTimeout(startWorker, RESTART_MS).unref();
+    });
   }
 
-  poll();
-  setInterval(poll, POLL_MS).unref();
+  startWorker();
+  process.on("exit", () => { stopping = true; if (worker) worker.kill(); });
 
   // Latest raw 0–127 value per parameter (null until that fader has moved)
   function getRaw() {

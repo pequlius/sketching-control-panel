@@ -94,7 +94,7 @@ The four faders on an EF44 drive the four parameters, left to right: Fidelity, A
 
 ### Mapping file
 
-The mapping lives in `control/config/midi-map.json`, copied from `midi-map.default.json` on first run. It holds the port name substring, the MIDI channel (1–16, as shown in Grid Editor), the fader CC numbers and which parameter each drives, and the encoder push notes / turn CCs (stored, not yet bound to anything). Restart the server after editing it.
+The mapping lives in `control/config/midi-map.json`, copied from `midi-map.default.json` on first run. It holds the port name substring, the MIDI channel (1–16, as shown in Grid Editor), the fader CC numbers and which parameter each drives, and the encoder push notes / turn CCs, and which encoder push triggers the capture button. Restart the server after editing it.
 
 ### MIDI learn
 
@@ -123,6 +123,18 @@ The folder is set in `control/config/sketch-inbox.json` (copied from `sketch-inb
 ```
 
 Changes are picked up within a second, no restart needed. The server runs normally if the folder does not exist.
+
+### Capture button
+
+Pressing **encoder 1** on the EF44 (or **Take photo** in the GUI) takes a photo with the document camera and puts it straight into the active case, through the same path as the watched folder: same naming, same Admin-mode rule, same logging. The camera app does not need to be open — in fact it must not be, since only one program can use a camera at a time.
+
+- Uses Windows' built-in camera API (`control/scripts/capture-photo.ps1`), so nothing needs installing. A photo takes about 2–3 seconds at the camera's full resolution.
+- The camera is chosen in `control/config/camera.json` (copied from `camera.default.json`): `"device"` is part of the camera's name (default `"IPEVO"`; `""` = first camera), `"warmupMs"` the time auto exposure gets before the photo.
+- Which encoder captures is set in `midi-map.json` (`"action": "capture"` on an encoder).
+- In Admin mode the button does nothing except show a message in the GUI; the camera is not switched on.
+- If it fails (camera in use, no access), the GUI shows why.
+
+To list the cameras Windows sees: `powershell -ExecutionPolicy Bypass -File control/scripts/capture-photo.ps1 -List`
 
 ---
 
@@ -265,6 +277,7 @@ sketching-control-panel/
 │   │   ├── agent-config.json            # Live config incl. mode + current_case (gitignored)
 │   │   ├── agent-config.default.json    # Default values
 │   │   ├── sketch-inbox.json            # Sketch inbox folder (gitignored, copied from sketch-inbox.default.json)
+│   │   ├── camera.json                  # Capture-button camera (gitignored, copied from camera.default.json)
 │   │   ├── midi-map.json                # EF44 mapping (gitignored, copied from midi-map.default.json)
 │   │   └── agent-prompt.txt             # Compiled instructions (gitignored, read by agent)
 │   ├── gui/                             # React + Vite frontend
@@ -274,7 +287,9 @@ sketching-control-panel/
 │   │   ├── server.js                    # Express API (port 3333)
 │   │   ├── session-log.js               # Research log: hook events + panel + sketches + decisions
 │   │   ├── sketch-inbox.js              # Watches the camera folder, copies photos into the case
-│   │   └── midi-panel.js                # EF44 MIDI input: faders → parameters
+│   │   ├── camera-capture.js            # Capture button: photo from the document camera
+│   │   ├── midi-panel.js                # EF44 MIDI input: faders → parameters
+│   │   └── midi-worker.js               # Child process owning the native MIDI port (crash-isolated)
 │   └── scripts/
 │       ├── new-case.js                  # Creates a new numbered case folder
 │       ├── build-prompt.js              # Compiles agent-prompt.txt (server + hook fallback)
@@ -282,6 +297,7 @@ sketching-control-panel/
 │       ├── guard-write.js               # PreToolUse hook: blocks edits outside the case in Case mode
 │       ├── log-event.js                 # Silent async hook: forwards events to POST /events
 │       ├── export-session.js            # npm run export -- <case>
+│       ├── capture-photo.ps1            # Takes one photo via Windows' camera API
 │       ├── midi-learn.js                # Prints incoming MIDI messages (npm run midi-learn)
 │       └── reset.js                     # Resets config to defaults
 │
@@ -305,6 +321,7 @@ The server exposes endpoints on `http://localhost:3333` used by the GUI:
 | `POST` | `/events` | Claude Code hook events for the session log (always 204) |
 | `GET` | `/midi` | MIDI panel status: `connected`, `port` |
 | `GET` | `/sketches` | Sketch inbox status: watched folder, latest sketch, last ignored photo |
+| `POST` | `/sketches/capture` | Take a photo with the document camera into the active case |
 | `GET` | `/sketches/latest` | The latest sketch image in the active case |
 | `GET` | `/config/prompt` | Returns compiled system instructions as plain text |
 | `GET` | `/decisions` | Returns parsed MDR entries from the current case |

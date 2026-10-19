@@ -7,6 +7,7 @@ const { createNewCase } = require("../scripts/new-case");
 const { startMidiPanel } = require("./midi-panel");
 const { startSketchInbox } = require("./sketch-inbox");
 const { startSessionLog } = require("./session-log");
+const { createCamera } = require("./camera-capture");
 
 const app = express();
 const PORT = 3333;
@@ -60,15 +61,50 @@ const sessionLog = startSessionLog({
 // Logging must never interfere with the panel or the camera flow
 const quietly = fn => (...args) => { try { fn(...args); } catch (err) { console.warn("Session log:", err.message); } };
 
+const sketches = startSketchInbox({
+  getTarget,
+  onSketch: quietly((caseId, entry) => sessionLog.logSketch(caseId, entry)),
+});
+
+// Capture button: photo from the document camera straight into the active case.
+// The photo goes through the sketch inbox (same naming, Admin-mode rule, logs).
+const camera = createCamera();
+const captureStatus = { state: "idle", ts: null, error: null, device: null, source: null };
+
+async function captureSketch(source) {
+  if (camera.isBusy()) return { ok: false, error: "busy" };
+  const blocked = sketches.blockedReason();
+  if (blocked) {
+    // Do not even switch the camera on when the photo would be discarded
+    Object.assign(captureStatus, { state: "error", ts: new Date().toISOString(), error: `${blocked} — switch to Case mode to take sketches`, source });
+    return { ok: false, error: captureStatus.error };
+  }
+  Object.assign(captureStatus, { state: "capturing", ts: new Date().toISOString(), error: null, source });
+  const shot = await camera.capture();
+  if (!shot.ok) {
+    Object.assign(captureStatus, { state: "error", ts: new Date().toISOString(), error: shot.error });
+    console.warn(`Capture failed: ${shot.error}`);
+    quietly(() => sessionLog.logPanel({ source, action: "capture", error: shot.error }))();
+    return shot;
+  }
+  try {
+    const result = sketches.ingest(shot.path, { source, device: shot.device });
+    Object.assign(captureStatus, result.ok
+      ? { state: "done", ts: new Date().toISOString(), error: null, device: shot.device }
+      : { state: "error", ts: new Date().toISOString(), error: result.reason });
+    return result.ok ? { ok: true, path: result.path, device: shot.device } : { ok: false, error: result.reason };
+  } finally {
+    fs.rm(shot.path, { force: true }, () => {});
+  }
+}
+
 const midi = startMidiPanel({
   getParam: key => readConfig().global?.[key],
   setParam,
   onEvent: quietly(entry => sessionLog.logPanel(entry)),
-});
-
-const sketches = startSketchInbox({
-  getTarget,
-  onSketch: quietly((caseId, entry) => sessionLog.logSketch(caseId, entry)),
+  onAction: (action, { encoder }) => {
+    if (action === "capture") captureSketch(`button ${encoder}`).catch(err => console.warn("Capture:", err.message));
+  },
 });
 
 const FIDELITY_TEXT = {
@@ -119,7 +155,7 @@ function buildPrompt(config) {
   lines.push(`[AUTONOMY] ${AUTONOMY_TEXT[g.autonomy]}`);
   lines.push(`[CLARIFICATION] ${CLARIFICATION_TEXT[g.clarification]}`);
   lines.push(`[EXPLANATIONS] ${EXPLANATIONS_TEXT[g.explanations ?? 3]}`);
-  lines.push(`[DECISION TRACKING] After completing each task, read .claude/skills/design-decision-tracker/SKILL.md and append any design decisions you made to the active case's decisions.md — the case folder named in the [ACTIVE CASE] line below, i.e. cases/<that case>/decisions.md. Only log decisions that involved a real choice between alternatives — structure, layout, data model, libraries, interaction patterns, visual style, or technical architecture. Do this before responding to the user. If there are no meaningful decisions, skip it. Write each MDR in the same language as the user's prompt (English prompt → English entry). Do not default to any particular language.`);
+  lines.push(`[DECISION TRACKING] After completing each task, read .claude/skills/design-decision-tracker/SKILL.md and append any design decisions you made to the active case's decisions.md — the case folder named in the [ACTIVE CASE] line below, i.e. cases/<that case>/decisions.md. Only log decisions that involved a real choice between alternatives — structure, layout, data model, libraries, interaction patterns, visual style, or technical architecture. Do this before responding to the user. If there are no meaningful decisions, skip it. Always write MDRs in English, whatever language the user writes in; only the Prompt field quotes the user's words verbatim in their original language.`);
 
   return lines.join("\n").trim();
 }
@@ -260,7 +296,7 @@ app.post("/report", (req, res) => {
       </div>`;
 
     const html = `<!DOCTYPE html>
-<html lang="sv">
+<html lang="en">
 <head>
   <meta charset="UTF-8">
   <meta name="viewport" content="width=device-width, initial-scale=1">
@@ -313,34 +349,34 @@ app.post("/report", (req, res) => {
   <header>
     <div class="label">Session Report</div>
     <h1>${caseId}</h1>
-    <div class="meta">Generated ${new Date().toLocaleString("sv-SE")} &middot; ${mdrs.length} decision${mdrs.length !== 1 ? "s" : ""} logged</div>
+    <div class="meta">Generated ${new Date().toLocaleString("en-GB")} &middot; ${mdrs.length} decision${mdrs.length !== 1 ? "s" : ""} logged</div>
   </header>
 
   <div class="summary">
     <div class="stat">
-      <div class="label">Totalt</div>
+      <div class="label">Total</div>
       <div class="stat-n">${mdrs.length}</div>
     </div>
     <div class="stat">
-      <div class="label">Autonoma</div>
+      <div class="label">Autonomous</div>
       <div class="stat-n aut">${autonomous.length}</div>
     </div>
     <div class="stat">
-      <div class="label">Tolkning</div>
+      <div class="label">Interpretation</div>
       <div class="stat-n itp">${interpretation.length}</div>
     </div>
     <div class="stat">
-      <div class="label">Direkta</div>
+      <div class="label">Direct</div>
       <div class="stat-n dir">${direct.length}</div>
     </div>
   </div>
 
   ${mdrs.length > 0 ? `
-  <div class="section-title">Beslut (${mdrs.length}) — i ordning</div>
+  <div class="section-title">Decisions (${mdrs.length}) — in order</div>
   <div class="cards">${mdrs.map(mdrCard).join("")}</div>
   ` : ""}
 
-  ${mdrs.length === 0 ? `<p class="empty">Inga beslut loggade ännu.</p>` : ""}
+  ${mdrs.length === 0 ? `<p class="empty">No decisions logged yet.</p>` : ""}
 
   <footer>sketching-control-panel &middot; ${caseId} &middot; ${new Date().toISOString()}</footer>
 </div>
@@ -365,12 +401,12 @@ app.get("/report/view", (req, res) => {
     const caseId     = cfg.current_case || "case-01";
     const reportPath = path.join(__dirname, "..", "..", "cases", caseId, "session-report.html");
     if (!fs.existsSync(reportPath)) {
-      return res.status(404).send("<p>Rapport saknas — klicka på Analyse Session först.</p>");
+      return res.status(404).send("<p>No report yet — click Analyse Session first.</p>");
     }
     res.setHeader("Content-Type", "text/html; charset=utf-8");
     res.send(fs.readFileSync(reportPath, "utf8"));
   } catch (err) {
-    res.status(500).send("<p>Kunde inte läsa rapporten.</p>");
+    res.status(500).send("<p>Could not read the report.</p>");
   }
 });
 
@@ -386,7 +422,13 @@ app.get("/midi", (req, res) => {
 });
 
 app.get("/sketches", (req, res) => {
-  res.json(sketches.getStatus());
+  res.json({ ...sketches.getStatus(), capture: { ...captureStatus } });
+});
+
+// Take a photo with the document camera (same as the capture button on the panel)
+app.post("/sketches/capture", async (req, res) => {
+  const result = await captureSketch("gui");
+  res.status(result.ok ? 201 : result.error === "busy" ? 409 : 422).json(result);
 });
 
 app.get("/sketches/latest", (req, res) => {

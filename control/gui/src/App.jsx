@@ -114,6 +114,12 @@ export default function App() {
       .finally(() => setAnalyzing(false));
   }, []);
 
+  // Result and progress come back through the regular /sketches poll
+  const takePhoto = useCallback(() => {
+    setSketches(s => (s ? { ...s, capture: { ...(s.capture || {}), state: "capturing", error: null } } : s));
+    fetch(`${API}/sketches/capture`, { method: "POST" }).catch(() => {});
+  }, []);
+
   const createCase = useCallback(() => {
     setCreatingCase(true);
     fetch(`${API}/new-case`, { method: "POST" })
@@ -334,6 +340,31 @@ export default function App() {
                 No sketches in this case yet.
               </div>
             )}
+            {/* Capture with the document camera (same as the capture button on the panel) */}
+            <div style={{ display: "flex", alignItems: "center", gap: "10px", marginTop: "12px", flexWrap: "wrap" }}>
+              <button
+                onClick={takePhoto}
+                disabled={sketches.capture?.state === "capturing"}
+                style={{
+                  padding: "8px 14px", borderRadius: "10px", border: "1px solid #111",
+                  background: sketches.capture?.state === "capturing" ? "#e5e7eb" : "#111",
+                  color: sketches.capture?.state === "capturing" ? "#6b7280" : "white",
+                  fontSize: "10px", fontFamily: MONO, letterSpacing: "0.12em", cursor: "pointer",
+                }}
+              >
+                {sketches.capture?.state === "capturing" ? "TAKING PHOTO…" : "TAKE PHOTO"}
+              </button>
+              {sketches.capture?.state === "error" && (
+                <span style={{ fontSize: "10px", fontFamily: MONO, color: "#b91c1c", lineHeight: "1.5" }}>
+                  {sketches.capture.error}
+                </span>
+              )}
+              {sketches.capture?.state === "done" && (
+                <span style={{ fontSize: "10px", fontFamily: MONO, color: "#047857" }}>
+                  Captured{sketches.capture.device ? ` with ${sketches.capture.device}` : ""}
+                </span>
+              )}
+            </div>
             <div style={{ fontSize: "9px", fontFamily: MONO, color: "#6b7280", marginTop: "10px", lineHeight: "1.6", wordBreak: "break-all" }}>
               Inbox: {sketches.folder}{sketches.folderExists ? "" : " (folder not found)"}
             </div>
