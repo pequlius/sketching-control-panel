@@ -210,7 +210,7 @@ function startSessionLog({ getTarget, getPanel, parseMDRs }) {
       if (st.mdrIds.has(m.id)) continue;
       st.mdrIds.add(m.id);
       append(st, caseId, "decision", {
-        mdr: m.id, title: m.title, type: m.type, derivation: m.derivation, decision: m.decision,
+        mdr: m.id, title: m.title, type: m.type, derivation: m.derivation, decision: m.decision, grounds: m.grounds,
       }, sessionId);
     }
   }

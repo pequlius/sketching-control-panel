@@ -74,11 +74,30 @@ Record each detected decision as a **Micro Decision Record (MDR)**:
 **Derivation**:  Direct | Interpretation | Autonomous
 **Prompt**:      "[The relevant fragment of the user's instruction, or — if none]"
 **Decision**:    [One sentence: what was concretely chosen.]
-**Rationale**:   [Short: why this choice — for Interpretation/Autonomous. Otherwise —]
+**Grounds**:     [What the choice rests on, from the list below. Otherwise —]
 ```
 
 Keep entries short. The log's power is in the list as a whole, so a long task should
 produce a visibly long list.
+
+### Grounds
+
+**Grounds** names what a decision rests on, so a reader can check it against the prompt,
+the sketches and the files. It does **not** explain why the choice was made: an explanation
+written after the fact reads as intent even when the choice was simply a default, and it
+cannot be checked. Use one or more of these, separated by `;`:
+
+| Grounds | When |
+|---|---|
+| `Prompt` | The **Prompt** field above is the basis (usual for Direct and Interpretation) |
+| `Sketch: <file name>` | Read from a sketch, e.g. `Sketch: 2026-09-26T15-29-37-898Z.jpg` |
+| `Earlier decision: MDR-NNN` | Follows from a decision already in the log |
+| `Existing code: <file>` | Follows what is already in the case's files |
+| `Convention: <a few words>` | A widely shared pattern, named in six words or fewer, e.g. `Convention: menu linked from hero` |
+| `None` | Nothing specific: the agent's own default or taste |
+
+Write `None` when that is the truth — it is a valid and important answer, not a gap to fill.
+Do not add a "because" clause to any of the grounds.
 
 **Language:** Always write MDRs in English, whatever language the user writes in. The only
 exception is the **Prompt** field, which quotes the user's words verbatim in their original

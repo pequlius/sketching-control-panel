@@ -349,7 +349,9 @@ function decisionCard(e) {
   return `<article class="mdr">
       <h4>MDR-${esc(e.mdr)} <span>${esc(mdr ? mdr.title : e.title)}</span></h4>
       <div>${type ? `<span class="tag">${esc(type)}</span>` : ""}${deriv ? ` <span class="tag deriv-${esc(deriv.toLowerCase())}">${esc(deriv)}</span>` : ""}</div>
-      <dl>${rest.map(f => `<dt>${esc(f.key)}</dt><dd>${esc(f.value)}</dd>`).join("")}</dl>
+      <dl>${rest.map(f => `<dt>${esc(f.key)}${
+        // Older logs: the agent's own after-the-fact explanation, not a record of what drove the choice
+        f.key.toLowerCase() === "rationale" ? " (post hoc)" : ""}</dt><dd>${esc(f.value)}</dd>`).join("")}</dl>
     </article>`;
 }
 

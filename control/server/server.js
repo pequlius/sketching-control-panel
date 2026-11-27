@@ -259,7 +259,8 @@ function parseMDRs(raw) {
       const decision   = block.match(/\*\*Decision\*\*:\s*\n?([^\n*]+)/)?.[1]?.trim()
                      ?? block.match(/\*\*What was decided\*\*:\s*\n?([^\n*]+)/)?.[1]?.trim()  // legacy
                      ?? "";
-      return { id, title, type, derivation, prompt, decision };
+      const grounds    = block.match(/\*\*Grounds\*\*:\s*([^\n]+)/)?.[1]?.trim() ?? "";
+      return { id, title, type, derivation, prompt, decision, grounds };
     });
 }
 
@@ -293,6 +294,7 @@ app.post("/report", (req, res) => {
         <div class="card-title">${escHtml(d.title)}</div>
         <div class="card-what">${escHtml(d.decision)}</div>
         ${d.prompt ? `<div class="card-prompt">↳ prompt: ${escHtml(d.prompt)}</div>` : ""}
+        ${d.grounds && d.grounds !== "—" ? `<div class="card-prompt">↳ grounds: ${escHtml(d.grounds)}</div>` : ""}
       </div>`;
 
     const html = `<!DOCTYPE html>

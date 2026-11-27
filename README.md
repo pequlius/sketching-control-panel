@@ -179,8 +179,8 @@ cd control && npm run export -- <case>
 
 Writes to `cases/<case>/export/`:
 
-- `timeline.csv` — one row per event: turn, time, event type, prompt text, the four parameter values, sketches announced, sketches read, files changed, decisions, snapshot commit, detail.
-- `timeline.html` — a self-contained page with one block per turn: prompt, panel values, sketch thumbnails marked *announced* / *read*, panel changes, files changed and decisions.
+- `timeline.csv` — one row per event: turn, time, event type, prompt text, the four parameter values, sketches announced, sketches read, files changed, decisions, snapshot commit, the agent's final reply (on turn-end rows), detail.
+- `timeline.html` — a self-contained page with one block per turn, for reviewing a session with the participant: panel adjustments made before the prompt, the prompt and panel values, sketch thumbnails marked *announced* / *read* / *captured*, the agent's reply (and any questions it asked), files changed, the full MDRs, and how long the agent worked.
 
 ---
 
@@ -193,7 +193,8 @@ The purpose is to make visible **how many small decisions the AI makes relative 
 - **Type** — Functionality, User Experience, Infrastructure, or Content & Scope
 - **Derivation** — Direct (user named it), Interpretation (a reading of a stated goal), or Autonomous (the prompt was silent)
 - **Prompt** — the fragment of user input the decision traces back to
-- **Decision** and a short rationale
+- **Decision** — what was concretely chosen
+- **Grounds** — what the choice rests on (prompt, a sketch, an earlier MDR, existing code, a named convention, or `None` for the agent's own default). It deliberately gives no "why": an explanation written after the fact makes a default look intended and cannot be checked. Older logs may have a **Rationale** field instead; the export labels it as post hoc.
 
 ---
 
