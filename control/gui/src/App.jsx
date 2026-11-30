@@ -105,8 +105,9 @@ export default function App() {
             .then(d => {
               setDecisions(d.decisions);
               setLastAnalyzed(new Date());
-              // Open the generated HTML report in a new tab using the file path
-              window.open(`${API}/report/view`, "_blank");
+              // Open the turn-by-turn timeline; fall back to the MDR summary
+              // when the case has no session log yet.
+              window.open(`${API}/report/${data.timeline ? "timeline" : "view"}`, "_blank");
             });
         }
       })

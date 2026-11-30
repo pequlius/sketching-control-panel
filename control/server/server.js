@@ -3,6 +3,7 @@ const cors = require("cors");
 const fs = require("fs");
 const path = require("path");
 const os = require("os");
+const { execFile } = require("child_process");
 const { createNewCase } = require("../scripts/new-case");
 const { startMidiPanel } = require("./midi-panel");
 const { startSketchInbox } = require("./sketch-inbox");
@@ -386,11 +387,39 @@ app.post("/report", (req, res) => {
 </html>`;
 
     fs.writeFileSync(reportPath, html, "utf8");
-    res.json({ path: reportPath, case: caseId, count: mdrs.length });
+
+    // Also build the turn-by-turn timeline (prompts, replies, MDRs, panel adjustments)
+    // from the session log. A case without a session log still gets the MDR report.
+    exportTimeline(caseId).then(timeline => {
+      res.json({ path: reportPath, case: caseId, count: mdrs.length, ...timeline });
+    });
   } catch (err) {
     res.status(500).json({ error: "Could not generate report", detail: err.message });
   }
 });
+
+const EXPORT_SCRIPT = path.join(__dirname, "..", "scripts", "export-session.js");
+
+/**
+ * Runs scripts/export-session.js for a case (same as `npm run export -- <case>`).
+ * Resolves to { timeline: true } or { timeline: false, timelineError } – never rejects.
+ */
+function exportTimeline(caseId) {
+  const logFile = path.join(__dirname, "..", "..", "cases", caseId, "session.jsonl");
+  if (!fs.existsSync(logFile)) {
+    return Promise.resolve({ timeline: false, timelineError: "No session log for this case yet." });
+  }
+  return new Promise(resolve => {
+    execFile(process.execPath, [EXPORT_SCRIPT, caseId], { timeout: 120000, maxBuffer: 10 * 1024 * 1024 }, (err, stdout, stderr) => {
+      if (err) {
+        console.warn(`[report] timeline export failed for ${caseId}:`, (stderr || err.message).trim());
+        resolve({ timeline: false, timelineError: (stderr || err.message).trim().split("\n")[0] });
+      } else {
+        resolve({ timeline: true });
+      }
+    });
+  });
+}
 
 function escHtml(s) {
   if (!s) return "";
@@ -409,6 +438,22 @@ app.get("/report/view", (req, res) => {
     res.send(fs.readFileSync(reportPath, "utf8"));
   } catch (err) {
     res.status(500).send("<p>Could not read the report.</p>");
+  }
+});
+
+// The turn-by-turn timeline written by exportTimeline() / npm run export.
+app.get("/report/timeline", (req, res) => {
+  try {
+    const cfg      = readConfig();
+    const caseId   = cfg.current_case || "case-01";
+    const filePath = path.join(__dirname, "..", "..", "cases", caseId, "export", "timeline.html");
+    if (!fs.existsSync(filePath)) {
+      return res.status(404).send("<p>No timeline yet — click Analyse Session first.</p>");
+    }
+    res.setHeader("Content-Type", "text/html; charset=utf-8");
+    res.send(fs.readFileSync(filePath, "utf8"));
+  } catch (err) {
+    res.status(500).send("<p>Could not read the timeline.</p>");
   }
 });
 
