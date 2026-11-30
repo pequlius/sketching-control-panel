@@ -1,6 +1,6 @@
 {
   "port": "Intech Grid",
-  "channel": 1,
+  "channel": 0,
   "faders": [
     { "cc": 36, "param": "fidelity" },
     { "cc": 37, "param": "autonomy" },

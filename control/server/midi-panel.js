@@ -62,7 +62,9 @@ function startMidiPanel({ getParam, setParam, onEvent = () => {}, onAction = () 
   const status = { connected: false, port: null, error: null, messages: 0, lastMessage: null };
 
   const map     = loadMap();
-  const channel = map.channel - 1;  // Grid Editor shows 1–16, easymidi uses 0–15
+  // channel 0 in midi-map.json means omni (accept any channel).
+  // Otherwise Grid Editor shows 1–16; easymidi uses 0–15.
+  const channel = map.channel ? map.channel - 1 : null;
   const faders  = new Map(map.faders.map((f, i) => [f.cc, {
     index: i + 1, param: f.param, raw: null, zone: null, anchorRaw: null,
   }]));
@@ -74,16 +76,17 @@ function startMidiPanel({ getParam, setParam, onEvent = () => {}, onAction = () 
     const key = `${kind}:${msg.channel}:${num}`;
     if (reported.has(key)) return;
     reported.add(key);
-    const why = msg.channel !== channel ? ` (map expects channel ${map.channel})` : "";
+    const why = channel !== null && msg.channel !== channel ? ` (map expects channel ${map.channel})` : "";
     console.warn(`MIDI: ignoring ${kind} ${num} on channel ${msg.channel + 1}${why}`);
     log({ event: "unmapped", kind, channel: msg.channel + 1, number: num });
   }
 
   function onCC(msg) {
-    const f = msg.channel === channel ? faders.get(msg.controller) : null;
+    const onChannel = channel === null || msg.channel === channel;
+    const f = onChannel ? faders.get(msg.controller) : null;
     if (!f) {
       // Encoder turns on the right channel are expected and not bound yet
-      const isEncoderTurn = msg.channel === channel && (map.encoders || []).some(e => e.turn_cc === msg.controller);
+      const isEncoderTurn = onChannel && (map.encoders || []).some(e => e.turn_cc === msg.controller);
       if (!isEncoderTurn) reportUnmapped("CC", msg, msg.controller);
       return;
     }
@@ -118,7 +121,7 @@ function startMidiPanel({ getParam, setParam, onEvent = () => {}, onAction = () 
 
   function onNote(msg) {
     if (!(msg.velocity > 0)) return;  // presses only, not releases
-    const bound = msg.channel === channel ? actions.get(msg.note) : null;
+    const bound = (channel === null || msg.channel === channel) ? actions.get(msg.note) : null;
     if (!bound) return reportUnmapped("note", msg, msg.note);
     log({ event: "button", encoder: bound.encoder, note: msg.note, action: bound.action });
     onAction(bound.action, { encoder: bound.encoder });
