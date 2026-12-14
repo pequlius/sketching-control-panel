@@ -1,6 +1,7 @@
 // Takes a photo with a camera attached to this computer, for the capture
-// button on the MIDI panel. Uses scripts/capture-photo.ps1 (Windows' built-in
-// WinRT MediaCapture), so no extra software is needed.
+// button on the MIDI panel.
+//   Windows: scripts/capture-photo.ps1 (built-in WinRT MediaCapture), no extra software
+//   Linux:   camera-linux.js, needs ffmpeg
 //
 // Settings: config/camera.json (copied from camera.default.json on first use)
 //   device:   part of the camera's name, e.g. "IPEVO"; "" = first camera
@@ -9,6 +10,7 @@ const fs   = require("fs");
 const os   = require("os");
 const path = require("path");
 const { execFile } = require("child_process");
+const linux = require("./camera-linux");
 
 const SETTINGS_PATH         = path.join(__dirname, "..", "config", "camera.json");
 const SETTINGS_DEFAULT_PATH = path.join(__dirname, "..", "config", "camera.default.json");
@@ -28,7 +30,7 @@ function loadSettings() {
 function runScript(args) {
   return new Promise(resolve => {
     if (process.platform !== "win32") {
-      return resolve({ ok: false, error: "camera capture is only supported on Windows" });
+      return resolve({ ok: false, error: "camera capture is only supported on Windows and Linux" });
     }
     execFile("powershell.exe",
       ["-NoProfile", "-NonInteractive", "-ExecutionPolicy", "Bypass", "-File", SCRIPT_PATH, ...args],
@@ -63,6 +65,9 @@ function createCamera() {
         return { ok: false, error: `camera.json: ${err.message}` };
       }
       const out = path.join(os.tmpdir(), `scp-capture-${process.pid}-${Date.now()}.jpg`);
+      if (process.platform === "linux") {
+        return await linux.capturePhoto({ out, device: settings.device, warmupMs: settings.warmupMs });
+      }
       const args = ["-Out", out, "-WarmupMs", String(settings.warmupMs)];
       if (settings.device) args.push("-Device", settings.device);
       const result = await runScript(args);
@@ -73,8 +78,9 @@ function createCamera() {
     }
   }
 
-  /** Names of the cameras Windows offers. */
+  /** Names of the cameras the computer offers. */
   async function listDevices() {
+    if (process.platform === "linux") return linux.findCameras().map(c => c.name);
     const r = await runScript(["-List"]);
     return r.ok ? r.devices || [] : [];
   }

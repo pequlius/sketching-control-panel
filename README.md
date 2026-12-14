@@ -49,6 +49,15 @@ Open **http://localhost:5173** in your browser.
 > directories there. Use the **Mode** switch (not the working directory) to
 > focus on a single case.
 
+### Linux
+
+The server, GUI, hooks, EF44 panel and session logging use the same code on Linux; only these things differ. Linux support has not been tried on many machines yet.
+
+- **Start** with `npm start` in `control/` instead of `start.bat`, and create cases with **+ New case** or `npm run new-case`.
+- **Capture button:** needs `ffmpeg` (for example `sudo apt install ffmpeg`). Your user must be allowed to use the camera, on some systems by being in the `video` group.
+- **Sketch inbox:** set `"folder"` in `control/config/sketch-inbox.json` to the folder your photos are saved in, for example `"~/sketches"`.
+- **EF44 panel:** needs ALSA (`libasound2`), which desktop distributions normally have. If the panel is not found, run `npm run midi-learn` in `control/` to see its port name, and put part of that name in `midi-map.json`.
+
 ---
 
 ## Typical workflow
@@ -128,13 +137,13 @@ Changes are picked up within a second, no restart needed. The server runs normal
 
 Pressing **encoder 1** on the EF44 (or **Take photo** in the GUI) takes a photo with the document camera and puts it straight into the active case, through the same path as the watched folder: same naming, same Admin-mode rule, same logging. The camera app does not need to be open — in fact it must not be, since only one program can use a camera at a time.
 
-- Uses Windows' built-in camera API (`control/scripts/capture-photo.ps1`), so nothing needs installing. A photo takes about 2–3 seconds at the camera's full resolution.
-- The camera is chosen in `control/config/camera.json` (copied from `camera.default.json`): `"device"` is part of the camera's name (default `"IPEVO"`; `""` = first camera), `"warmupMs"` the time auto exposure gets before the photo.
+- On Windows it uses the built-in camera API (`control/scripts/capture-photo.ps1`), so nothing needs installing. On Linux it uses `ffmpeg` (`control/server/camera-linux.js`). A photo takes about 2–3 seconds at the camera's full resolution.
+- The camera is chosen in `control/config/camera.json` (copied from `camera.default.json`): `"device"` is part of the camera's name (default `"IPEVO"`; with `""` or no match, the first camera is used), `"warmupMs"` the time auto exposure gets before the photo.
 - Which encoder captures is set in `midi-map.json` (`"action": "capture"` on an encoder).
 - In Admin mode the button does nothing except show a message in the GUI; the camera is not switched on.
 - If it fails (camera in use, no access), the GUI shows why.
 
-To list the cameras Windows sees: `powershell -ExecutionPolicy Bypass -File control/scripts/capture-photo.ps1 -List`
+To list the cameras: on Windows `powershell -ExecutionPolicy Bypass -File control/scripts/capture-photo.ps1 -List`, on Linux `cat /sys/class/video4linux/*/name`.
 
 ---
 
@@ -291,6 +300,7 @@ sketching-control-panel/
 │   │   ├── session-log.js               # Research log: hook events + panel + sketches + decisions
 │   │   ├── sketch-inbox.js              # Watches the camera folder, copies photos into the case
 │   │   ├── camera-capture.js            # Capture button: photo from the document camera
+│   │   ├── camera-linux.js              # Linux part of the capture button (ffmpeg)
 │   │   ├── midi-panel.js                # EF44 MIDI input: faders → parameters
 │   │   └── midi-worker.js               # Child process owning the native MIDI port (crash-isolated)
 │   └── scripts/
