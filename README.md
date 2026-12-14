@@ -44,7 +44,7 @@ This starts both services in parallel:
 Open **http://localhost:5173** in your browser.
 
 > **Important:** Open Claude Code at the **project root**, not inside a case
-> folder. The hooks in the root `.claude/settings.local.json` only load from
+> folder. The hooks in the root `.claude/settings.json` only load from
 > the root, and opening inside a case folder creates stray `.claude/`
 > directories there. Use the **Mode** switch (not the working directory) to
 > focus on a single case.
@@ -94,7 +94,7 @@ The four faders on an EF44 drive the four parameters, left to right: Fidelity, A
 
 ### Mapping file
 
-The mapping lives in `control/config/midi-map.json`, copied from `midi-map.default.json` on first run. It holds the port name substring, the MIDI channel (1–16, as shown in Grid Editor), the fader CC numbers and which parameter each drives, and the encoder push notes / turn CCs, and which encoder push triggers the capture button. Restart the server after editing it.
+The mapping lives in `control/config/midi-map.json`, copied from `midi-map.default.json` on first run. It holds the port name substring, the MIDI channel (`0` = accept any channel, the default; or 1–16, as shown in Grid Editor), the fader CC numbers and which parameter each drives, and the encoder push notes / turn CCs, and which encoder push triggers the capture button. Restart the server after editing it.
 
 ### MIDI learn
 
@@ -177,7 +177,9 @@ The hooks in `.claude/settings.json` run `control/scripts/log-event.js` as **asy
 cd control && npm run export -- <case>
 ```
 
-Writes to `cases/<case>/export/`:
+Or click **ANALYSE SESSION** under *Decision log* in the GUI: it runs the same export for the active case and opens the timeline in a new tab. If the case has no session log yet, or the export fails, it opens a summary of the MDRs instead.
+
+Both write to `cases/<case>/export/`:
 
 - `timeline.csv` — one row per event: turn, time, event type, prompt text, the four parameter values, sketches announced, sketches read, files changed, decisions, snapshot commit, the agent's final reply (on turn-end rows), detail.
 - `timeline.html` — a self-contained page with one block per turn, for reviewing a session with the participant: panel adjustments made before the prompt, the prompt and panel values, sketch thumbnails marked *announced* / *read* / *captured*, the agent's reply (and any questions it asked), files changed, the full MDRs, and how long the agent worked.
@@ -240,7 +242,7 @@ The panel has two modes, switched with the **MODE** toggle in the Settings panel
 
 ### How the restriction is enforced
 
-Two hooks in the root `.claude/settings.local.json` do the work, both reading `agent-config.json` on every call:
+Two hooks in the root `.claude/settings.json` do the work, both reading `agent-config.json` on every call:
 
 1. **`inject-context.js`** (UserPromptSubmit) — injects the mode-appropriate context before each prompt. In Case mode it appends an `[ACTIVE CASE: case-XX]` block telling the agent to stay inside that folder.
 2. **`guard-write.js`** (PreToolUse on `Write`/`Edit`/`MultiEdit`) — a hard guard. In Case mode it **denies** any edit whose resolved path falls outside `cases/<current_case>/` (path traversal included). In Admin mode it allows everything.
@@ -327,5 +329,6 @@ The server exposes endpoints on `http://localhost:3333` used by the GUI:
 | `GET` | `/config/prompt` | Returns compiled system instructions as plain text |
 | `GET` | `/decisions` | Returns parsed MDR entries from the current case |
 | `POST` | `/new-case` | Creates the next case folder, sets it as `current_case`, returns the new config |
-| `POST` | `/report` | Generates an HTML session report for the current case |
-| `GET` | `/report/view` | Serves the generated HTML report |
+| `POST` | `/report` | Generates the MDR summary and, if there is a session log, the timeline export for the current case |
+| `GET` | `/report/view` | Serves the generated MDR summary |
+| `GET` | `/report/timeline` | Serves the exported `timeline.html` for the current case |

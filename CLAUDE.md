@@ -25,7 +25,7 @@ Switch modes in the GUI, or edit `control/config/agent-config.json` directly.
 
 1. `cd control && npm install` — install server dependencies
 2. `cd control/gui && npm install` — install GUI dependencies
-3. `npm run dev` from `control/` — starts server + GUI
+3. `npm start` from `control/` — starts server + GUI
 4. Open the GUI, set your parameters, select a case
 5. Start working — hooks handle the rest
 
